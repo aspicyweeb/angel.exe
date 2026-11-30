@@ -1,8 +1,27 @@
 import discord
 from discord.ext import commands
+from discord.ui import Button, View
 import json
 import os
 from typing import Optional
+
+class QuoteView(View):
+    def __init__(self, quoted_by_id: int, jump_url: str):
+        super().__init__(timeout=None)
+        self.quoted_by_id = quoted_by_id
+
+        self.add_item(Button(
+            label="Jump to original message",
+            url=jump_url,
+            style=discord.ButtonStyle.link
+        ))
+
+        self.add_item(Button(
+            label="Remove my Quote",
+            style=discord.ButtonStyle.danger,
+            custom_id="remove_quote",
+            emoji="🗑️"
+        ))
 
 class QuoteCog(commands.Cog):
     """Quote messages with !quote. Sends to a set channel."""
@@ -39,7 +58,6 @@ class QuoteCog(commands.Cog):
     @commands.hybrid_command(name="quote", aliases=["q"], description="Quote a message by replying to it")
     @commands.guild_only()
     async def quote(self, ctx: commands.Context):
-        """Quote a message. Must be used as a reply."""
         if not ctx.message.reference or not ctx.message.reference.message_id:
             await ctx.send("Reply to a message and use `!quote` to quote it.", ephemeral=True)
             return
@@ -65,42 +83,59 @@ class QuoteCog(commands.Cog):
             return
 
         embed = discord.Embed(
-            description=f">>> {quoted.content}" if quoted.content else None,
-            color=quoted.author.color or discord.Color.blurple(),
+            color=discord.Color.from_rgb(47, 49, 54),
             timestamp=quoted.created_at
         )
         embed.set_author(
             name=quoted.author.display_name,
             icon_url=quoted.author.display_avatar.url
         )
-        embed.add_field(name="Quoted by", value=ctx.author.mention, inline=True)
-        embed.add_field(name="Jump to message", value=f"[Click here]({quoted.jump_url})", inline=True)
-        embed.set_footer(text=f"From #{quoted.channel.name}")
+        if quoted.content:
+            embed.description = quoted.content
+
+        embed.set_footer(
+            text=f"Quoted by {ctx.author.display_name} • #{quoted.channel.name}",
+            icon_url=ctx.author.display_avatar.url
+        )
 
         for attachment in quoted.attachments:
             if attachment.content_type and attachment.content_type.startswith("image/"):
                 embed.set_image(url=attachment.url)
                 break
 
+        view = QuoteView(quoted_by_id=ctx.author.id, jump_url=quoted.jump_url)
+
         try:
-            await quote_channel.send(embed=embed)
+            await quote_channel.send(embed=embed, view=view)
             await ctx.message.add_reaction("✅")
-            await ctx.send("Quoted.", delete_after=3)
+            await ctx.send("Quoted.", delete_after=2)
         except discord.Forbidden:
             await ctx.send("I don't have permission to send messages in the quote channel.", ephemeral=True)
+
+    @commands.Cog.listener()
+    async def on_interaction(self, interaction: discord.Interaction):
+        if not interaction.data or interaction.data.get("custom_id") != "remove_quote":
+            return
+
+        if interaction.message and interaction.message.embeds:
+            footer = interaction.message.embeds[0].footer.text or ""
+            if f"Quoted by {interaction.user.display_name}" not in footer:
+                await interaction.response.send_message("Only the person who quoted this can remove it.", ephemeral=True)
+                return
+
+        await interaction.message.delete()
+        await interaction.response.send_message("Quote removed.", ephemeral=True)
 
     @commands.hybrid_command(name="setquotechannel", aliases=["qcset", "setquotes"], description="Set the channel quotes get sent to")
     @commands.guild_only()
     @commands.has_permissions(manage_channels=True)
     async def set_quote_channel_cmd(self, ctx: commands.Context, channel: discord.TextChannel):
-        """Set the channel where quoted messages will be posted."""
         self.set_quote_channel(ctx.guild.id, channel.id)
         await ctx.send(f"Quotes will now be sent to {channel.mention}.", ephemeral=True)
 
     @commands.hybrid_command(name="quotechannel", aliases=["qc", "quoteschannel"], description="Show the current quote channel")
     @commands.guild_only()
     async def show_quote_channel(self, ctx: commands.Context):
-        """Show which channel quotes are currently sent to."""
         channel_id = self.get_quote_channel(ctx.guild.id)
         if not channel_id:
             await ctx.send("No quote channel has been set yet. Use `!setquotechannel #channel`.", ephemeral=True)
