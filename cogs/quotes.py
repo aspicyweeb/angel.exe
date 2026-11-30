@@ -1,30 +1,15 @@
 import discord
 from discord.ext import commands
-from discord.ui import Button, View
 import json
 import os
 import aiohttp
 import io
+import re
 from typing import Optional
 from PIL import Image, ImageDraw, ImageFont
 
-class QuoteView(View):
-    def __init__(self, jump_url: str):
-        super().__init__(timeout=None)
-        self.add_item(Button(
-            label="Jump to original message",
-            url=jump_url,
-            style=discord.ButtonStyle.link
-        ))
-        self.add_item(Button(
-            label="Remove my Quote",
-            style=discord.ButtonStyle.danger,
-            custom_id="remove_quote",
-            emoji="🗑️"
-        ))
-
 class QuoteCog(commands.Cog):
-    """Quote messages by generating a quote image. Sends to a set channel."""
+    """Quote messages by generating a Make it a Quote style image."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -55,37 +40,51 @@ class QuoteCog(commands.Cog):
         self.config[gid]["channel_id"] = channel_id
         self._save_config()
 
-    async def generate_quote_image(self, avatar_url: str, quote_text: str, author_name: str) -> io.BytesIO:
-        width, height = 800, 450
-        img = Image.new("RGB", (width, height), (20, 20, 22))
+    def clean_text(self, text: str) -> str:
+        text = re.sub(r'<a?:(\w+):\d+>', r':\1:', text)
+        text = re.sub(r'\s+', ' ', text).strip()
+        return text
+
+    async def generate_quote_image(self, avatar_url: str, quote_text: str, author_name: str, username: str, bot_name: str) -> io.BytesIO:
+        width, height = 1200, 675
+        img = Image.new("RGB", (width, height), (0, 0, 0))
         draw = ImageDraw.Draw(img)
 
         async with aiohttp.ClientSession() as session:
             async with session.get(avatar_url) as resp:
                 avatar_bytes = await resp.read()
         avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA")
-        avatar = avatar.resize((280, 280), Image.Resampling.LANCZOS)
 
-        mask = Image.new("L", avatar.size, 0)
-        mask_draw = ImageDraw.Draw(mask)
-        mask_draw.ellipse((0, 0, avatar.size[0], avatar.size[1]), fill=255)
-        avatar.putalpha(mask)
+        avatar_height = height
+        avatar_width = int(avatar.width * (avatar_height / avatar.height))
+        avatar = avatar.resize((avatar_width, avatar_height), Image.Resampling.LANCZOS)
 
-        img.paste(avatar, (40, 85), avatar)
+        fade_width = 250
+        gradient = Image.new("L", (avatar_width, avatar_height), 255)
+        gradient_draw = ImageDraw.Draw(gradient)
+        for x in range(fade_width):
+            alpha = int(255 * (1 - x / fade_width))
+            gradient_draw.line([(avatar_width - fade_width + x, 0), (avatar_width - fade_width + x, avatar_height)], fill=alpha)
+        avatar.putalpha(gradient)
+
+        img.paste(avatar, (0, 0), avatar)
 
         try:
-            font_quote = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 32)
-            font_author = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 20)
+            font_quote = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 48)
+            font_author = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 28)
+            font_small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 18)
         except:
             font_quote = ImageFont.load_default()
             font_author = ImageFont.load_default()
+            font_small = ImageFont.load_default()
 
-        max_width = 420
+        quote_text = self.clean_text(quote_text)
+        max_width = 620
         words = quote_text.split()
         lines = []
         current = ""
         for word in words:
-            test = current + " " + word if current else word
+            test = f"{current} {word}".strip()
             bbox = draw.textbbox((0, 0), test, font=font_quote)
             if bbox[2] - bbox[0] <= max_width:
                 current = test
@@ -96,15 +95,23 @@ class QuoteCog(commands.Cog):
         if current:
             lines.append(current)
 
-        y = 120
-        for line in lines[:5]:
-            draw.text((360, y), line, font=font_quote, fill=(255, 255, 255))
-            y += 42
+        line_height = 62
+        total_text_height = len(lines[:6]) * line_height
+        y_start = (height - total_text_height) // 2 - 40
 
-        draw.text((360, y + 20), f"— {author_name}", font=font_author, fill=(180, 180, 180))
+        text_x = 480
+        for i, line in enumerate(lines[:6]):
+            draw.text((text_x, y_start + i * line_height), line, font=font_quote, fill=(255, 255, 255))
+
+        author_y = y_start + len(lines[:6]) * line_height + 40
+        draw.text((text_x, author_y), f"- {author_name}", font=font_author, fill=(255, 255, 255))
+        draw.text((text_x, author_y + 36), f"@{username}", font=font_small, fill=(180, 180, 180))
+
+        # Watermark = your bot's username
+        draw.text((width - 280, height - 35), bot_name, font=font_small, fill=(100, 100, 100))
 
         buffer = io.BytesIO()
-        img.save(buffer, format="PNG")
+        img.save(buffer, format="PNG", quality=95)
         buffer.seek(0)
         return buffer
 
@@ -140,40 +147,20 @@ class QuoteCog(commands.Cog):
         image_buffer = await self.generate_quote_image(
             avatar_url=quoted.author.display_avatar.url,
             quote_text=quoted.content or " ",
-            author_name=quoted.author.display_name
+            author_name=quoted.author.display_name,
+            username=quoted.author.name,
+            bot_name=str(self.bot.user)
         )
 
         file = discord.File(image_buffer, filename="quote.png")
-
-        embed = discord.Embed(color=discord.Color.from_rgb(32, 34, 37))
-        embed.set_image(url="attachment://quote.png")
-        embed.set_footer(
-            text=f"Quoted by {ctx.author.display_name} • #{quoted.channel.name}",
-            icon_url=ctx.author.display_avatar.url
-        )
-
-        view = QuoteView(jump_url=quoted.jump_url)
+        jump_text = f"[Jump to message]({quoted.jump_url})"
 
         try:
-            await quote_channel.send(embed=embed, file=file, view=view)
+            await quote_channel.send(content=jump_text, file=file)
             await ctx.message.add_reaction("✅")
             await ctx.send("Quoted.", delete_after=2)
         except discord.Forbidden:
             await ctx.send("I don't have permission to send messages in the quote channel.", ephemeral=True)
-
-    @commands.Cog.listener()
-    async def on_interaction(self, interaction: discord.Interaction):
-        if not interaction.data or interaction.data.get("custom_id") != "remove_quote":
-            return
-
-        if interaction.message and interaction.message.embeds:
-            footer = interaction.message.embeds[0].footer.text or ""
-            if f"Quoted by {interaction.user.display_name}" not in footer:
-                await interaction.response.send_message("Only the person who quoted this can remove it.", ephemeral=True)
-                return
-
-        await interaction.message.delete()
-        await interaction.response.send_message("Quote removed.", ephemeral=True)
 
     @commands.hybrid_command(name="setquotechannel", aliases=["qcset", "setquotes"], description="Set the channel quotes get sent to")
     @commands.guild_only()
