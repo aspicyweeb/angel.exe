@@ -13,7 +13,6 @@ class QuoteCog(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        # Always save next to this file so it survives restarts no matter the working directory
         base_dir = os.path.dirname(os.path.abspath(__file__))
         self.config_file = os.path.join(base_dir, "quote_config.json")
         self.config = self._load_config()
@@ -56,7 +55,6 @@ class QuoteCog(commands.Cog):
                 avatar_bytes = await resp.read()
         avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA")
 
-        # Avatar only takes the left ~55% of the image
         left_width = int(width * 0.55)
         avatar_height = height
         avatar_width = int(avatar.width * (avatar_height / avatar.height))
@@ -68,7 +66,6 @@ class QuoteCog(commands.Cog):
         else:
             left_width = avatar_width
 
-        # Soft fade on the right edge of the avatar
         fade_width = 180
         gradient = Image.new("L", avatar.size, 255)
         gradient_draw = ImageDraw.Draw(gradient)
@@ -79,11 +76,10 @@ class QuoteCog(commands.Cog):
 
         img.paste(avatar, (0, 0), avatar)
 
-        # Larger fonts
         try:
-            font_quote = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 52)
-            font_author = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 32)
-            font_small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 20)
+            font_quote = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 68)
+            font_author = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 38)
+            font_small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 22)
         except:
             font_quote = ImageFont.load_default()
             font_author = ImageFont.load_default()
@@ -106,11 +102,10 @@ class QuoteCog(commands.Cog):
         if current:
             lines.append(current)
 
-        # Text fully on the black right side
         text_x = left_width + 40
-        line_height = 68
+        line_height = 82
         total_text_height = min(len(lines), 5) * line_height
-        y_start = (height - total_text_height) // 2 - 50
+        y_start = (height - total_text_height) // 2 - 30
 
         for i, line in enumerate(lines[:5]):
             draw.text((text_x, y_start + i * line_height), line, font=font_quote, fill=(255, 255, 255))
@@ -119,7 +114,6 @@ class QuoteCog(commands.Cog):
         draw.text((text_x, author_y), f"- {author_name}", font=font_author, fill=(255, 255, 255))
         draw.text((text_x, author_y + 40), f"@{username}", font=font_small, fill=(180, 180, 180))
 
-        # Watermark
         draw.text((width - 260, height - 35), "ANGEL.EXE", font=font_small, fill=(90, 90, 90))
 
         buffer = io.BytesIO()
