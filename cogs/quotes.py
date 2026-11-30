@@ -45,7 +45,7 @@ class QuoteCog(commands.Cog):
         text = re.sub(r'\s+', ' ', text).strip()
         return text
 
-    async def generate_quote_image(self, avatar_url: str, quote_text: str, author_name: str, username: str, bot_name: str) -> io.BytesIO:
+    async def generate_quote_image(self, avatar_url: str, quote_text: str, author_name: str, username: str) -> io.BytesIO:
         width, height = 1200, 675
         img = Image.new("RGB", (width, height), (0, 0, 0))
         draw = ImageDraw.Draw(img)
@@ -55,38 +55,48 @@ class QuoteCog(commands.Cog):
                 avatar_bytes = await resp.read()
         avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA")
 
+        # Avatar only takes the left ~55% of the image
+        left_width = int(width * 0.55)
         avatar_height = height
         avatar_width = int(avatar.width * (avatar_height / avatar.height))
         avatar = avatar.resize((avatar_width, avatar_height), Image.Resampling.LANCZOS)
 
-        fade_width = 250
-        gradient = Image.new("L", (avatar_width, avatar_height), 255)
+        if avatar_width > left_width:
+            crop_left = (avatar_width - left_width) // 2
+            avatar = avatar.crop((crop_left, 0, crop_left + left_width, avatar_height))
+        else:
+            left_width = avatar_width
+
+        # Soft fade on the right edge of the avatar
+        fade_width = 180
+        gradient = Image.new("L", avatar.size, 255)
         gradient_draw = ImageDraw.Draw(gradient)
         for x in range(fade_width):
             alpha = int(255 * (1 - x / fade_width))
-            gradient_draw.line([(avatar_width - fade_width + x, 0), (avatar_width - fade_width + x, avatar_height)], fill=alpha)
+            gradient_draw.line([(avatar.width - fade_width + x, 0), (avatar.width - fade_width + x, avatar.height)], fill=alpha)
         avatar.putalpha(gradient)
 
         img.paste(avatar, (0, 0), avatar)
 
+        # Larger fonts
         try:
-            font_quote = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 48)
-            font_author = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 28)
-            font_small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 18)
+            font_quote = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 52)
+            font_author = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 32)
+            font_small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 20)
         except:
             font_quote = ImageFont.load_default()
             font_author = ImageFont.load_default()
             font_small = ImageFont.load_default()
 
         quote_text = self.clean_text(quote_text)
-        max_width = 620
+        text_area_width = width - left_width - 80
         words = quote_text.split()
         lines = []
         current = ""
         for word in words:
             test = f"{current} {word}".strip()
             bbox = draw.textbbox((0, 0), test, font=font_quote)
-            if bbox[2] - bbox[0] <= max_width:
+            if bbox[2] - bbox[0] <= text_area_width:
                 current = test
             else:
                 if current:
@@ -95,20 +105,21 @@ class QuoteCog(commands.Cog):
         if current:
             lines.append(current)
 
-        line_height = 62
-        total_text_height = len(lines[:6]) * line_height
-        y_start = (height - total_text_height) // 2 - 40
+        # Text fully on the black right side
+        text_x = left_width + 40
+        line_height = 68
+        total_text_height = min(len(lines), 5) * line_height
+        y_start = (height - total_text_height) // 2 - 50
 
-        text_x = 480
-        for i, line in enumerate(lines[:6]):
+        for i, line in enumerate(lines[:5]):
             draw.text((text_x, y_start + i * line_height), line, font=font_quote, fill=(255, 255, 255))
 
-        author_y = y_start + len(lines[:6]) * line_height + 40
+        author_y = y_start + min(len(lines), 5) * line_height + 30
         draw.text((text_x, author_y), f"- {author_name}", font=font_author, fill=(255, 255, 255))
-        draw.text((text_x, author_y + 36), f"@{username}", font=font_small, fill=(180, 180, 180))
+        draw.text((text_x, author_y + 40), f"@{username}", font=font_small, fill=(180, 180, 180))
 
-        # Watermark = your bot's username
-        draw.text((width - 280, height - 35), bot_name, font=font_small, fill=(100, 100, 100))
+        # Watermark
+        draw.text((width - 260, height - 35), "ANGEL.EXE", font=font_small, fill=(90, 90, 90))
 
         buffer = io.BytesIO()
         img.save(buffer, format="PNG", quality=95)
@@ -148,8 +159,7 @@ class QuoteCog(commands.Cog):
             avatar_url=quoted.author.display_avatar.url,
             quote_text=quoted.content or " ",
             author_name=quoted.author.display_name,
-            username=quoted.author.name,
-            bot_name=str(self.bot.user)
+            username=quoted.author.name
         )
 
         file = discord.File(image_buffer, filename="quote.png")
