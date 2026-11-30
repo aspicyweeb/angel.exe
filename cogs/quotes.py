@@ -245,7 +245,7 @@ class QuoteCog(commands.Cog):
 
         try:
             await quote_channel.send(content=jump_text, file=file)
-            await ctx.message.add_reaction("✅")
+            await ctx.message.add_reaction("<:whitecheck:1575025828222341242>")
             await ctx.send("Quoted.", delete_after=2)
         except discord.Forbidden:
             await ctx.send("I don't have permission to send messages in the quote channel.", ephemeral=True)
