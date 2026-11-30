@@ -15,6 +15,7 @@ class QuoteCog(commands.Cog):
         self.bot = bot
         base_dir = os.path.dirname(os.path.abspath(__file__))
         self.config_file = os.path.join(base_dir, "quote_config.json")
+        self.font_file = os.path.join(base_dir, "quote_font.ttf")
         self.config = self._load_config()
 
     def _load_config(self) -> dict:
@@ -39,6 +40,42 @@ class QuoteCog(commands.Cog):
             self.config[gid] = {}
         self.config[gid]["channel_id"] = channel_id
         self._save_config()
+
+    async def get_font(self, size: int) -> ImageFont.FreeTypeFont:
+        possible_paths = [
+            self.font_file,
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+            "C:/Windows/Fonts/arialbd.ttf",
+            "/System/Library/Fonts/Helvetica.ttc",
+        ]
+        for path in possible_paths:
+            if os.path.exists(path):
+                try:
+                    return ImageFont.truetype(path, size)
+                except:
+                    continue
+
+        if not os.path.exists(self.font_file):
+            url = "https://github.com/googlefonts/roboto/raw/main/src/hinted/Roboto-Bold.ttf"
+            try:
+                async with aiohttp.ClientSession() as session:
+                    async with session.get(url) as resp:
+                        if resp.status == 200:
+                            data = await resp.read()
+                            with open(self.font_file, "wb") as f:
+                                f.write(data)
+            except:
+                pass
+
+        if os.path.exists(self.font_file):
+            try:
+                return ImageFont.truetype(self.font_file, size)
+            except:
+                pass
+
+        return ImageFont.load_default()
 
     def parse_segments(self, text: str) -> List[Tuple[str, Optional[str]]]:
         pattern = re.compile(r'<a?:(\w+):(\d+)>')
@@ -96,17 +133,12 @@ class QuoteCog(commands.Cog):
 
         img.paste(avatar, (0, 0), avatar)
 
-        try:
-            font_quote = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 72)
-            font_author = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 40)
-            font_small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 24)
-        except:
-            font_quote = ImageFont.load_default()
-            font_author = ImageFont.load_default()
-            font_small = ImageFont.load_default()
+        font_quote = await self.get_font(80)
+        font_author = await self.get_font(42)
+        font_small = await self.get_font(24)
 
         segments = self.parse_segments(quote_text)
-        emote_size = 64
+        emote_size = 70
 
         emote_images = {}
         async with aiohttp.ClientSession() as session:
@@ -129,7 +161,7 @@ class QuoteCog(commands.Cog):
                     current_line = []
                     current_width = 0
                 current_line.append(("emote", emote_id))
-                current_width += emote_size + 8
+                current_width += emote_size + 10
             else:
                 words = seg_text.split()
                 for word in words:
@@ -144,9 +176,9 @@ class QuoteCog(commands.Cog):
         if current_line:
             lines.append(current_line)
 
-        line_height = 90
+        line_height = 95
         total_height = min(len(lines), 4) * line_height
-        y = (height - total_height) // 2 - 30
+        y = (height - total_height) // 2 - 20
 
         for line in lines[:4]:
             x = text_x_start
@@ -157,13 +189,13 @@ class QuoteCog(commands.Cog):
                     x += bbox[2] - bbox[0]
                 elif item_type == "emote" and data in emote_images:
                     emote_img = emote_images[data]
-                    img.paste(emote_img, (int(x), int(y + 8)), emote_img)
-                    x += emote_size + 8
+                    img.paste(emote_img, (int(x), int(y + 6)), emote_img)
+                    x += emote_size + 10
             y += line_height
 
-        author_y = y + 10
+        author_y = y + 15
         draw.text((text_x_start, author_y), f"- {author_name}", font=font_author, fill=(255, 255, 255))
-        draw.text((text_x_start, author_y + 44), f"@{username}", font=font_small, fill=(180, 180, 180))
+        draw.text((text_x_start, author_y + 48), f"@{username}", font=font_small, fill=(180, 180, 180))
 
         draw.text((width - 260, height - 35), "ANGEL.EXE", font=font_small, fill=(90, 90, 90))
 
