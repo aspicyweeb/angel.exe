@@ -13,8 +13,9 @@ class QuoteCog(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.config_file = "data/quote_config.json"
-        os.makedirs("data", exist_ok=True)
+        # Always save next to this file so it survives restarts no matter the working directory
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        self.config_file = os.path.join(base_dir, "quote_config.json")
         self.config = self._load_config()
 
     def _load_config(self) -> dict:
