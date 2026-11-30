@@ -3,7 +3,10 @@ from discord.ext import commands
 from discord.ui import Button, View
 import json
 import os
+import aiohttp
+import io
 from typing import Optional
+from PIL import Image, ImageDraw, ImageFont
 
 class QuoteView(View):
     def __init__(self, jump_url: str):
@@ -21,7 +24,7 @@ class QuoteView(View):
         ))
 
 class QuoteCog(commands.Cog):
-    """Quote messages with !quote. Sends to a set channel."""
+    """Quote messages by generating a quote image. Sends to a set channel."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -52,6 +55,59 @@ class QuoteCog(commands.Cog):
         self.config[gid]["channel_id"] = channel_id
         self._save_config()
 
+    async def generate_quote_image(self, avatar_url: str, quote_text: str, author_name: str) -> io.BytesIO:
+        width, height = 800, 450
+        img = Image.new("RGB", (width, height), (20, 20, 22))
+        draw = ImageDraw.Draw(img)
+
+        async with aiohttp.ClientSession() as session:
+            async with session.get(avatar_url) as resp:
+                avatar_bytes = await resp.read()
+        avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA")
+        avatar = avatar.resize((280, 280), Image.Resampling.LANCZOS)
+
+        mask = Image.new("L", avatar.size, 0)
+        mask_draw = ImageDraw.Draw(mask)
+        mask_draw.ellipse((0, 0, avatar.size[0], avatar.size[1]), fill=255)
+        avatar.putalpha(mask)
+
+        img.paste(avatar, (40, 85), avatar)
+
+        try:
+            font_quote = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 32)
+            font_author = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 20)
+        except:
+            font_quote = ImageFont.load_default()
+            font_author = ImageFont.load_default()
+
+        max_width = 420
+        words = quote_text.split()
+        lines = []
+        current = ""
+        for word in words:
+            test = current + " " + word if current else word
+            bbox = draw.textbbox((0, 0), test, font=font_quote)
+            if bbox[2] - bbox[0] <= max_width:
+                current = test
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+
+        y = 120
+        for line in lines[:5]:
+            draw.text((360, y), line, font=font_quote, fill=(255, 255, 255))
+            y += 42
+
+        draw.text((360, y + 20), f"— {author_name}", font=font_author, fill=(180, 180, 180))
+
+        buffer = io.BytesIO()
+        img.save(buffer, format="PNG")
+        buffer.seek(0)
+        return buffer
+
     @commands.hybrid_command(name="quote", aliases=["q"], description="Quote a message by replying to it")
     @commands.guild_only()
     async def quote(self, ctx: commands.Context):
@@ -65,7 +121,7 @@ class QuoteCog(commands.Cog):
             await ctx.send("Couldn't find the message you replied to.", ephemeral=True)
             return
 
-        if not quoted.content and not quoted.attachments and not quoted.embeds:
+        if not quoted.content and not quoted.attachments:
             await ctx.send("That message has nothing to quote.", ephemeral=True)
             return
 
@@ -79,38 +135,27 @@ class QuoteCog(commands.Cog):
             await ctx.send("The quote channel is missing. Set a new one with `!setquotechannel`.", ephemeral=True)
             return
 
-        embed = discord.Embed(
-            color=discord.Color.from_rgb(32, 34, 37),
-            timestamp=quoted.created_at
+        await ctx.typing()
+
+        image_buffer = await self.generate_quote_image(
+            avatar_url=quoted.author.display_avatar.url,
+            quote_text=quoted.content or " ",
+            author_name=quoted.author.display_name
         )
 
-        quote_text = quoted.content or "*No text*"
-        embed.description = f"**{quote_text}**"
+        file = discord.File(image_buffer, filename="quote.png")
 
-        # Big profile picture
-        embed.set_image(url=quoted.author.display_avatar.url)
-
-        embed.set_author(
-            name=quoted.author.display_name,
-            icon_url=quoted.author.display_avatar.url
-        )
-
+        embed = discord.Embed(color=discord.Color.from_rgb(32, 34, 37))
+        embed.set_image(url="attachment://quote.png")
         embed.set_footer(
             text=f"Quoted by {ctx.author.display_name} • #{quoted.channel.name}",
             icon_url=ctx.author.display_avatar.url
         )
 
-        # If the message had an image, use that instead and put avatar as thumbnail
-        for attachment in quoted.attachments:
-            if attachment.content_type and attachment.content_type.startswith("image/"):
-                embed.set_image(url=attachment.url)
-                embed.set_thumbnail(url=quoted.author.display_avatar.url)
-                break
-
         view = QuoteView(jump_url=quoted.jump_url)
 
         try:
-            await quote_channel.send(embed=embed, view=view)
+            await quote_channel.send(embed=embed, file=file, view=view)
             await ctx.message.add_reaction("✅")
             await ctx.send("Quoted.", delete_after=2)
         except discord.Forbidden:
