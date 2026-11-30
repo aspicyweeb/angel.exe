@@ -5,7 +5,7 @@ import os
 import aiohttp
 import io
 import re
-from typing import Optional
+from typing import Optional, List, Tuple
 from PIL import Image, ImageDraw, ImageFont
 
 class QuoteCog(commands.Cog):
@@ -40,10 +40,30 @@ class QuoteCog(commands.Cog):
         self.config[gid]["channel_id"] = channel_id
         self._save_config()
 
-    def clean_text(self, text: str) -> str:
-        text = re.sub(r'<a?:(\w+):\d+>', r':\1:', text)
-        text = re.sub(r'\s+', ' ', text).strip()
-        return text
+    def parse_segments(self, text: str) -> List[Tuple[str, Optional[str]]]:
+        pattern = re.compile(r'<a?:(\w+):(\d+)>')
+        segments = []
+        last = 0
+        for match in pattern.finditer(text):
+            if match.start() > last:
+                segments.append((text[last:match.start()], None))
+            emote_id = match.group(2)
+            segments.append((None, emote_id))
+            last = match.end()
+        if last < len(text):
+            segments.append((text[last:], None))
+        return segments
+
+    async def download_emote(self, emote_id: str, session: aiohttp.ClientSession) -> Optional[Image.Image]:
+        url = f"https://cdn.discordapp.com/emojis/{emote_id}.png"
+        try:
+            async with session.get(url) as resp:
+                if resp.status == 200:
+                    data = await resp.read()
+                    return Image.open(io.BytesIO(data)).convert("RGBA")
+        except:
+            pass
+        return None
 
     async def generate_quote_image(self, avatar_url: str, quote_text: str, author_name: str, username: str) -> io.BytesIO:
         width, height = 1200, 675
@@ -77,42 +97,73 @@ class QuoteCog(commands.Cog):
         img.paste(avatar, (0, 0), avatar)
 
         try:
-            font_quote = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 68)
-            font_author = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 38)
-            font_small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 22)
+            font_quote = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 72)
+            font_author = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 40)
+            font_small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 24)
         except:
             font_quote = ImageFont.load_default()
             font_author = ImageFont.load_default()
             font_small = ImageFont.load_default()
 
-        quote_text = self.clean_text(quote_text)
-        text_area_width = width - left_width - 80
-        words = quote_text.split()
+        segments = self.parse_segments(quote_text)
+        emote_size = 64
+
+        emote_images = {}
+        async with aiohttp.ClientSession() as session:
+            for seg_text, emote_id in segments:
+                if emote_id and emote_id not in emote_images:
+                    emote_img = await self.download_emote(emote_id, session)
+                    if emote_img:
+                        emote_images[emote_id] = emote_img.resize((emote_size, emote_size), Image.Resampling.LANCZOS)
+
+        text_x_start = left_width + 40
+        max_line_width = width - text_x_start - 40
         lines = []
-        current = ""
-        for word in words:
-            test = f"{current} {word}".strip()
-            bbox = draw.textbbox((0, 0), test, font=font_quote)
-            if bbox[2] - bbox[0] <= text_area_width:
-                current = test
+        current_line = []
+        current_width = 0
+
+        for seg_text, emote_id in segments:
+            if emote_id:
+                if current_width + emote_size > max_line_width and current_line:
+                    lines.append(current_line)
+                    current_line = []
+                    current_width = 0
+                current_line.append(("emote", emote_id))
+                current_width += emote_size + 8
             else:
-                if current:
-                    lines.append(current)
-                current = word
-        if current:
-            lines.append(current)
+                words = seg_text.split()
+                for word in words:
+                    bbox = draw.textbbox((0, 0), word + " ", font=font_quote)
+                    word_width = bbox[2] - bbox[0]
+                    if current_width + word_width > max_line_width and current_line:
+                        lines.append(current_line)
+                        current_line = []
+                        current_width = 0
+                    current_line.append(("text", word + " "))
+                    current_width += word_width
+        if current_line:
+            lines.append(current_line)
 
-        text_x = left_width + 40
-        line_height = 82
-        total_text_height = min(len(lines), 5) * line_height
-        y_start = (height - total_text_height) // 2 - 30
+        line_height = 90
+        total_height = min(len(lines), 4) * line_height
+        y = (height - total_height) // 2 - 30
 
-        for i, line in enumerate(lines[:5]):
-            draw.text((text_x, y_start + i * line_height), line, font=font_quote, fill=(255, 255, 255))
+        for line in lines[:4]:
+            x = text_x_start
+            for item_type, data in line:
+                if item_type == "text":
+                    draw.text((x, y), data, font=font_quote, fill=(255, 255, 255))
+                    bbox = draw.textbbox((0, 0), data, font=font_quote)
+                    x += bbox[2] - bbox[0]
+                elif item_type == "emote" and data in emote_images:
+                    emote_img = emote_images[data]
+                    img.paste(emote_img, (int(x), int(y + 8)), emote_img)
+                    x += emote_size + 8
+            y += line_height
 
-        author_y = y_start + min(len(lines), 5) * line_height + 30
-        draw.text((text_x, author_y), f"- {author_name}", font=font_author, fill=(255, 255, 255))
-        draw.text((text_x, author_y + 40), f"@{username}", font=font_small, fill=(180, 180, 180))
+        author_y = y + 10
+        draw.text((text_x_start, author_y), f"- {author_name}", font=font_author, fill=(255, 255, 255))
+        draw.text((text_x_start, author_y + 44), f"@{username}", font=font_small, fill=(180, 180, 180))
 
         draw.text((width - 260, height - 35), "ANGEL.EXE", font=font_small, fill=(90, 90, 90))
 
