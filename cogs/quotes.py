@@ -2,11 +2,10 @@ import discord
 from discord.ext import commands
 import json
 import os
-from datetime import datetime, timezone
 from typing import Optional
 
 class QuoteCog(commands.Cog):
-    """Quote messages by mentioning the bot in a reply. Sends to a set channel."""
+    """Quote messages with !quote. Sends to a set channel."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -37,43 +36,34 @@ class QuoteCog(commands.Cog):
         self.config[gid]["channel_id"] = channel_id
         self._save_config()
 
-    @commands.Cog.listener()
-    async def on_message(self, message: discord.Message):
-        # Ignore bots and DMs
-        if message.author.bot or not message.guild:
+    @commands.hybrid_command(name="quote", aliases=["q"], description="Quote a message by replying to it")
+    @commands.guild_only()
+    async def quote(self, ctx: commands.Context):
+        """Quote a message. Must be used as a reply."""
+        if not ctx.message.reference or not ctx.message.reference.message_id:
+            await ctx.send("Reply to a message and use `!quote` to quote it.", ephemeral=True)
             return
 
-        # Must mention the bot AND be a reply to another message
-        if not self.bot.user.mentioned_in(message):
-            return
-
-        if not message.reference or not message.reference.message_id:
-            return
-
-        # Don't trigger on actual commands that happen to mention the bot
-        if message.content.startswith(self.bot.command_prefix) if isinstance(self.bot.command_prefix, str) else False:
-            return
-
-        # Fetch the message being quoted
         try:
-            quoted = await message.channel.fetch_message(message.reference.message_id)
+            quoted = await ctx.channel.fetch_message(ctx.message.reference.message_id)
         except discord.NotFound:
+            await ctx.send("Couldn't find the message you replied to.", ephemeral=True)
             return
 
-        # Skip if the quoted message is empty
         if not quoted.content and not quoted.attachments and not quoted.embeds:
+            await ctx.send("That message has nothing to quote.", ephemeral=True)
             return
 
-        # Get the configured quote channel
-        channel_id = self.get_quote_channel(message.guild.id)
+        channel_id = self.get_quote_channel(ctx.guild.id)
         if not channel_id:
-            return  # No channel set, silently ignore
-
-        quote_channel = message.guild.get_channel(channel_id)
-        if not quote_channel or not isinstance(quote_channel, discord.TextChannel):
+            await ctx.send("No quote channel set. Use `!setquotechannel #channel` first.", ephemeral=True)
             return
 
-        # Build the embed
+        quote_channel = ctx.guild.get_channel(channel_id)
+        if not quote_channel or not isinstance(quote_channel, discord.TextChannel):
+            await ctx.send("The quote channel is missing. Set a new one with `!setquotechannel`.", ephemeral=True)
+            return
+
         embed = discord.Embed(
             description=f">>> {quoted.content}" if quoted.content else None,
             color=quoted.author.color or discord.Color.blurple(),
@@ -83,19 +73,10 @@ class QuoteCog(commands.Cog):
             name=quoted.author.display_name,
             icon_url=quoted.author.display_avatar.url
         )
-        embed.add_field(
-            name="Quoted by",
-            value=message.author.mention,
-            inline=True
-        )
-        embed.add_field(
-            name="Jump to message",
-            value=f"[Click here]({quoted.jump_url})",
-            inline=True
-        )
+        embed.add_field(name="Quoted by", value=ctx.author.mention, inline=True)
+        embed.add_field(name="Jump to message", value=f"[Click here]({quoted.jump_url})", inline=True)
         embed.set_footer(text=f"From #{quoted.channel.name}")
 
-        # Add first image attachment if present
         for attachment in quoted.attachments:
             if attachment.content_type and attachment.content_type.startswith("image/"):
                 embed.set_image(url=attachment.url)
@@ -103,10 +84,10 @@ class QuoteCog(commands.Cog):
 
         try:
             await quote_channel.send(embed=embed)
-            # Optional: react to confirm
-            await message.add_reaction("✅")
+            await ctx.message.add_reaction("✅")
+            await ctx.send("Quoted.", delete_after=3)
         except discord.Forbidden:
-            pass  # No permission to send in quote channel
+            await ctx.send("I don't have permission to send messages in the quote channel.", ephemeral=True)
 
     @commands.hybrid_command(name="setquotechannel", aliases=["qcset", "setquotes"], description="Set the channel quotes get sent to")
     @commands.guild_only()
@@ -122,7 +103,7 @@ class QuoteCog(commands.Cog):
         """Show which channel quotes are currently sent to."""
         channel_id = self.get_quote_channel(ctx.guild.id)
         if not channel_id:
-            await ctx.send("No quote channel has been set yet. Use `/setquotechannel #channel`.", ephemeral=True)
+            await ctx.send("No quote channel has been set yet. Use `!setquotechannel #channel`.", ephemeral=True)
             return
 
         channel = ctx.guild.get_channel(channel_id)
