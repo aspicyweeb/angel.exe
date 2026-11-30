@@ -6,16 +6,13 @@ import os
 from typing import Optional
 
 class QuoteView(View):
-    def __init__(self, quoted_by_id: int, jump_url: str):
+    def __init__(self, jump_url: str):
         super().__init__(timeout=None)
-        self.quoted_by_id = quoted_by_id
-
         self.add_item(Button(
             label="Jump to original message",
             url=jump_url,
             style=discord.ButtonStyle.link
         ))
-
         self.add_item(Button(
             label="Remove my Quote",
             style=discord.ButtonStyle.danger,
@@ -83,27 +80,34 @@ class QuoteCog(commands.Cog):
             return
 
         embed = discord.Embed(
-            color=discord.Color.from_rgb(47, 49, 54),
+            color=discord.Color.from_rgb(32, 34, 37),
             timestamp=quoted.created_at
         )
+
+        quote_text = quoted.content or "*No text*"
+        embed.description = f"**{quote_text}**"
+
+        # Big profile picture
+        embed.set_image(url=quoted.author.display_avatar.url)
+
         embed.set_author(
             name=quoted.author.display_name,
             icon_url=quoted.author.display_avatar.url
         )
-        if quoted.content:
-            embed.description = quoted.content
 
         embed.set_footer(
             text=f"Quoted by {ctx.author.display_name} • #{quoted.channel.name}",
             icon_url=ctx.author.display_avatar.url
         )
 
+        # If the message had an image, use that instead and put avatar as thumbnail
         for attachment in quoted.attachments:
             if attachment.content_type and attachment.content_type.startswith("image/"):
                 embed.set_image(url=attachment.url)
+                embed.set_thumbnail(url=quoted.author.display_avatar.url)
                 break
 
-        view = QuoteView(quoted_by_id=ctx.author.id, jump_url=quoted.jump_url)
+        view = QuoteView(jump_url=quoted.jump_url)
 
         try:
             await quote_channel.send(embed=embed, view=view)
