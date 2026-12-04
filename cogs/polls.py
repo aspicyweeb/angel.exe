@@ -311,7 +311,7 @@ class Polls(commands.Cog):
                 "question": str(poll.get("question") or "Poll"),
                 "options": [str(opt) for opt in options],
                 "votes": votes,
-                "max_votes": max(1, min(10, max_votes)),
+                "max_votes": max(1, min(25, max_votes)),
                 "blind": bool(poll.get("blind")),
                 "closed": bool(poll.get("closed")),
             }
@@ -588,12 +588,14 @@ class Polls(commands.Cog):
             return await interaction.response.send_message("Poll is closed.", ephemeral=True)
 
         saved = poll["votes"].get(str(interaction.user.id), {})
-        chosen = [i for i in saved.get("choices", []) if 0 <= i < len(poll["options"])]
-        allowed = _clamp_votes(poll["max_votes"], len(poll["options"]))
-        chosen = chosen[:allowed]
+        option_count = len(poll["options"])
+        allowed = _clamp_votes(poll["max_votes"], option_count)
+        chosen = [i for i in saved.get("choices", []) if 0 <= i < option_count][:allowed]
         if chosen:
             picked = ", ".join(poll["options"][i] for i in chosen)
             content = f"Your vote is **{picked}**. Change it below. Same vote on every device."
+        elif int(poll["max_votes"]) > option_count:
+            content = f"Pick up to {allowed}. This poll only has {option_count} choices."
         else:
             content = f"Pick up to {allowed}."
         await interaction.response.send_message(
@@ -717,7 +719,7 @@ class Polls(commands.Cog):
     @app_commands.describe(
         question="Poll question",
         options="Options separated by |",
-        max_votes="Votes allowed per person",
+        max_votes="How many choices one person can pick",
         blind="Hide results until closed",
     )
     async def create(
@@ -725,7 +727,7 @@ class Polls(commands.Cog):
         interaction: discord.Interaction,
         question: str,
         options: str,
-        max_votes: app_commands.Range[int, 1, 10] = 3,
+        max_votes: app_commands.Range[int, 1, 25] = 1,
         blind: bool = False,
     ):
         raw_opts = [o.strip() for o in options.split("|") if o.strip()]
@@ -736,6 +738,8 @@ class Polls(commands.Cog):
             await interaction.response.defer()
 
         resolved = await self._resolve_options(interaction, raw_opts)
+        asked = max_votes
+        max_votes = min(max_votes, len(resolved))
         pid = uuid.uuid4().hex[:8]
         self.polls[pid] = {
             "id": pid,
@@ -763,6 +767,12 @@ class Polls(commands.Cog):
             self.save_polls()
         except Exception:
             log.exception("poll %s posted but message id was not saved", pid)
+
+        if asked > max_votes:
+            await interaction.followup.send(
+                f"Max votes is {max_votes}. There are only {max_votes} choices, so it can't be {asked}.",
+                ephemeral=True,
+            )
 
     @app_commands.command(name="pollclose", description="Close a poll")
     async def close(self, interaction: discord.Interaction, poll_id: str):
