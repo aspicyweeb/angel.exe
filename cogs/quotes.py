@@ -133,12 +133,23 @@ class QuoteCog(commands.Cog):
 
         img.paste(avatar, (0, 0), avatar)
 
-        font_quote = await self.get_font(56)
-        font_author = await self.get_font(36)
-        font_small = await self.get_font(22)
+        # Scale font size based on quote length so long quotes fit
+        clean_len = len(quote_text)
+        if clean_len < 40:
+            quote_size = 64
+        elif clean_len < 80:
+            quote_size = 52
+        elif clean_len < 140:
+            quote_size = 42
+        else:
+            quote_size = 34
+
+        font_quote = await self.get_font(quote_size)
+        font_author = await self.get_font(32)
+        font_small = await self.get_font(20)
 
         segments = self.parse_segments(quote_text)
-        emote_size = 56
+        emote_size = max(40, quote_size - 8)
 
         emote_images = {}
         async with aiohttp.ClientSession() as session:
@@ -161,7 +172,7 @@ class QuoteCog(commands.Cog):
                     current_line = []
                     current_width = 0
                 current_line.append(("emote", emote_id))
-                current_width += emote_size + 8
+                current_width += emote_size + 10
             else:
                 words = seg_text.split()
                 for word in words:
@@ -176,11 +187,12 @@ class QuoteCog(commands.Cog):
         if current_line:
             lines.append(current_line)
 
-        line_height = 72
-        total_height = min(len(lines), 4) * line_height
+        line_height = quote_size + 16
+        max_lines = 6
+        total_height = min(len(lines), max_lines) * line_height
         y = (height - total_height) // 2 - 10
 
-        for line in lines[:4]:
+        for line in lines[:max_lines]:
             x = text_x_start
             for item_type, data in line:
                 if item_type == "text":
@@ -195,7 +207,7 @@ class QuoteCog(commands.Cog):
 
         author_y = y + 12
         draw.text((text_x_start, author_y), f"- {author_name}", font=font_author, fill=(255, 255, 255))
-        draw.text((text_x_start, author_y + 42), f"@{username}", font=font_small, fill=(180, 180, 180))
+        draw.text((text_x_start, author_y + 38), f"@{username}", font=font_small, fill=(180, 180, 180))
 
         draw.text((width - 260, height - 35), "ANGEL.EXE", font=font_small, fill=(90, 90, 90))
 
