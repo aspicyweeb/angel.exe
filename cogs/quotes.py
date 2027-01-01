@@ -16,7 +16,6 @@ class QuoteCog(commands.Cog):
         base_dir = os.path.dirname(os.path.abspath(__file__))
         self.config_file = os.path.join(base_dir, "quote_config.json")
         self.font_file = os.path.join(base_dir, "quote_font.ttf")
-        self.symbols_font = os.path.join(base_dir, "symbols_font.ttf")
         self.config = self._load_config()
 
     def _load_config(self) -> dict:
@@ -43,28 +42,25 @@ class QuoteCog(commands.Cog):
         self._save_config()
 
     async def get_font(self, size: int) -> ImageFont.FreeTypeFont:
-        # Prefer the symbols font (better for decorative / kaomoji characters)
-        for path in [self.symbols_font, self.font_file]:
+        possible_paths = [
+            self.font_file,
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+            "/System/Library/Fonts/Helvetica.ttc",
+        ]
+
+        for path in possible_paths:
             if os.path.exists(path):
                 try:
                     return ImageFont.truetype(path, size)
                 except Exception:
                     continue
 
-        # Download Noto Sans Symbols 2
-        if not os.path.exists(self.symbols_font):
-            url = "https://github.com/notofonts/notofonts.github.io/raw/main/fonts/NotoSansSymbols2/full/ttf/NotoSansSymbols2-Regular.ttf"
-            try:
-                async with aiohttp.ClientSession() as session:
-                    async with session.get(url) as resp:
-                        if resp.status == 200:
-                            data = await resp.read()
-                            with open(self.symbols_font, "wb") as f:
-                                f.write(data)
-            except Exception:
-                pass
-
-        # Fallback broader font
+        # Download a font with broad coverage for kaomoji / symbols / CJK
         if not os.path.exists(self.font_file):
             url = "https://github.com/satbyy/go-noto-universal/releases/download/v7.0/GoNotoCurrent-Regular.ttf"
             try:
@@ -77,13 +73,11 @@ class QuoteCog(commands.Cog):
             except Exception:
                 pass
 
-        # Try again after downloads
-        for path in [self.symbols_font, self.font_file]:
-            if os.path.exists(path):
-                try:
-                    return ImageFont.truetype(path, size)
-                except Exception:
-                    continue
+        if os.path.exists(self.font_file):
+            try:
+                return ImageFont.truetype(self.font_file, size)
+            except Exception:
+                pass
 
         return ImageFont.load_default()
 
