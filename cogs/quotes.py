@@ -44,21 +44,25 @@ class QuoteCog(commands.Cog):
     async def get_font(self, size: int) -> ImageFont.FreeTypeFont:
         possible_paths = [
             self.font_file,
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-            "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
             "C:/Windows/Fonts/arial.ttf",
             "/System/Library/Fonts/Helvetica.ttc",
         ]
+
         for path in possible_paths:
             if os.path.exists(path):
                 try:
                     return ImageFont.truetype(path, size)
-                except:
+                except Exception:
                     continue
 
+        # Download a font with broad coverage for kaomoji / symbols / CJK
         if not os.path.exists(self.font_file):
-            url = "https://github.com/googlefonts/roboto/raw/main/src/hinted/Roboto-Regular.ttf"
+            url = "https://github.com/satbyy/go-noto-universal/releases/download/v7.0/GoNotoCurrent-Regular.ttf"
             try:
                 async with aiohttp.ClientSession() as session:
                     async with session.get(url) as resp:
@@ -66,13 +70,13 @@ class QuoteCog(commands.Cog):
                             data = await resp.read()
                             with open(self.font_file, "wb") as f:
                                 f.write(data)
-            except:
+            except Exception:
                 pass
 
         if os.path.exists(self.font_file):
             try:
                 return ImageFont.truetype(self.font_file, size)
-            except:
+            except Exception:
                 pass
 
         return ImageFont.load_default()
@@ -98,7 +102,7 @@ class QuoteCog(commands.Cog):
                 if resp.status == 200:
                     data = await resp.read()
                     return Image.open(io.BytesIO(data)).convert("RGBA")
-        except:
+        except Exception:
             pass
         return None
 
@@ -133,7 +137,6 @@ class QuoteCog(commands.Cog):
 
         img.paste(avatar, (0, 0), avatar)
 
-        # Scale font size based on quote length so long quotes fit
         clean_len = len(quote_text)
         if clean_len < 40:
             quote_size = 64
@@ -282,6 +285,66 @@ class QuoteCog(commands.Cog):
             await ctx.send(f"Quotes are currently sent to {channel.mention}.", ephemeral=True)
         else:
             await ctx.send("The quote channel was deleted. Please set a new one.", ephemeral=True)
+
+    @commands.hybrid_command(name="fixquotes", description="Regenerate old quotes in the quote channel with the new font (edits in place)")
+    @commands.guild_only()
+    @commands.has_permissions(manage_messages=True)
+    async def fix_quotes(self, ctx: commands.Context, limit: int = 50):
+        """Scan the quote channel and re-generate images. Edits existing messages (does not re-post)."""
+        channel_id = self.get_quote_channel(ctx.guild.id)
+        if not channel_id:
+            await ctx.send("No quote channel set.", ephemeral=True)
+            return
+
+        quote_channel = ctx.guild.get_channel(channel_id)
+        if not quote_channel:
+            await ctx.send("Quote channel not found.", ephemeral=True)
+            return
+
+        await ctx.send(f"Scanning last {limit} messages in {quote_channel.mention}...", ephemeral=True)
+
+        fixed = 0
+        failed = 0
+
+        async for message in quote_channel.history(limit=limit):
+            if not message.attachments or not message.content:
+                continue
+
+            full_match = re.search(r"https://discord\.com/channels/(\d+)/(\d+)/(\d+)", message.content)
+            if not full_match:
+                continue
+
+            guild_id, chan_id, msg_id = map(int, full_match.groups())
+            if guild_id != ctx.guild.id:
+                failed += 1
+                continue
+
+            try:
+                original_channel = ctx.guild.get_channel(chan_id)
+                if not original_channel:
+                    failed += 1
+                    continue
+
+                original = await original_channel.fetch_message(msg_id)
+
+                image_buffer = await self.generate_quote_image(
+                    avatar_url=original.author.display_avatar.url,
+                    quote_text=original.content or " ",
+                    author_name=original.author.display_name,
+                    username=original.author.name
+                )
+
+                new_file = discord.File(image_buffer, filename="quote.png")
+
+                # Edit in place — does not create a new message
+                await message.edit(attachments=[new_file])
+                fixed += 1
+
+            except Exception:
+                failed += 1
+                continue
+
+        await ctx.send(f"Done. Fixed: {fixed} | Failed/skipped: {failed}", ephemeral=True)
 
     @set_quote_channel_cmd.error
     async def set_error(self, ctx: commands.Context, error):
